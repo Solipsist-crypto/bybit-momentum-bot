@@ -57,9 +57,9 @@ async def build_report(db: Database, cfg: Config, equity: float) -> str:
     if s["n"] >= n_min:
         lines.append(f"✅ Статистично значуща вибірка (N ≥ {n_min}) — можна розглядати перехід на реал")
         if s["expectancy_r"] <= 0 or s["profit_factor"] < 1.0:
-            lines.append("⚠️ Але EV ≤ 0 або PF < 1: вибірка достатня, проте переваги немає — перехід на реал не обґрунтований.")
+            lines.append("⚠️ Але EV ≤ 0 або PF &lt; 1: вибірка достатня, проте переваги немає — перехід на реал не обґрунтований.")
     else:
-        lines.append(f"⏳ Потрібно більше угод (N < {n_min}): зараз {s['n']}, бракує {n_min - s['n']}")
+        lines.append(f"⏳ Потрібно більше угод (N &lt; {n_min}): зараз {s['n']}, бракує {n_min - s['n']}")
     return "\n".join(lines)
 
 
