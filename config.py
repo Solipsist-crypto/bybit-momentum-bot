@@ -66,7 +66,7 @@ class Config:
     # --- Bybit (Demo Trading) ---
     bybit_api_key: str
     bybit_api_secret: str
-    symbol: str
+    symbols: tuple[str, ...]
     category: str
     leverage: int
     max_notional_ratio: float  # макс. номінал / капітал (5.0 = плече 5:1 на демо; на реалі повернути 2.0)
@@ -132,7 +132,7 @@ def load_config() -> Config:
     cfg = Config(
         bybit_api_key=_required("BYBIT_API_KEY"),
         bybit_api_secret=_required("BYBIT_API_SECRET"),
-        symbol=os.getenv("SYMBOL", "BTCUSDT").strip().upper(),
+        symbols=tuple(s.strip().upper() for s in os.getenv("SYMBOLS", "BTCUSDT,ETHUSDT,XRPUSDT").split(",") if s.strip()),
         category="linear",
         leverage=_int("LEVERAGE", 5),
         max_notional_ratio=_float("MAX_NOTIONAL_RATIO", 5.0),
@@ -170,6 +170,8 @@ def load_config() -> Config:
         log_level=os.getenv("LOG_LEVEL", "INFO").strip().upper(),
         log_file=os.getenv("LOG_FILE", "").strip(),
     )
+    if not cfg.symbols:
+        raise RuntimeError("SYMBOLS має містити хоча б одну торгову пару")
     if not (0 < cfg.tp1_fraction < 1):
         raise RuntimeError("TP1_FRACTION має бути між 0 та 1")
     if cfg.leverage < 1:

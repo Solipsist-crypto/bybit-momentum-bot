@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Optional
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
@@ -25,13 +24,13 @@ class Notifier:
         self.router = Router()
         self.router.message.filter(F.chat.id == cfg.tg_chat_id)
         self.dp.include_router(self.router)
-        self.engine = None
+        self.engines = []
         self.risk = None
         self._throttle: dict[str, float] = {}
         self._register()
 
-    def bind(self, engine, risk) -> None:
-        self.engine, self.risk = engine, risk
+    def bind(self, engines: list, risk) -> None:
+        self.engines, self.risk = engines, risk
 
     async def send(self, text: str) -> None:
         try:
@@ -54,13 +53,15 @@ class Notifier:
 
         @r.message(Command("stats"))
         async def _stats(m: Message) -> None:
-            await m.answer(await self.engine.report_text())
+            reports = [await engine.report_text() for engine in self.engines]
+            await m.answer("\n\n".join(reports))
 
         @r.message(Command("report"))
         async def _report(m: Message) -> None:
             try:
-                equity = await self.engine.ex.get_equity()
-                await m.answer(await build_report(self.engine.db, self.cfg, equity))
+                engine = self.engines[0]
+                equity = await engine.ex.get_equity()
+                await m.answer(await build_report(engine.db, self.cfg, equity))
             except Exception as e:  # noqa: BLE001
                 log.exception("/report")
                 await m.answer(f"Помилка формування звіту: <code>{str(e)[:300]}</code>")
@@ -68,7 +69,7 @@ class Notifier:
         @r.message(Command("export"))
         async def _export(m: Message) -> None:
             try:
-                trades = await self.engine.db.all_trades()
+                trades = await self.engines[0].db.all_trades()
                 if not trades:
                     await m.answer("Угод ще немає.")
                     return
@@ -80,7 +81,8 @@ class Notifier:
 
         @r.message(Command("status"))
         async def _status(m: Message) -> None:
-            await m.answer(await self.engine.status_text())
+            statuses = [await engine.status_text() for engine in self.engines]
+            await m.answer("\n\n".join(statuses))
 
         @r.message(Command("pause"))
         async def _pause(m: Message) -> None:
@@ -92,7 +94,7 @@ class Notifier:
             arg = (command.args or "").strip().lower()
             await self.risk.set_paused(False)
             if arg == "dd":
-                eq = await self.engine.ex.get_equity()
+                eq = await self.engines[0].ex.get_equity()
                 await self.risk.resume_drawdown(eq)
                 await m.answer(f"▶️ Відновлено, зупинку за просадкою знято. Нова база піку = {eq:.2f} USDT.")
             elif self.risk.state.get("halt_drawdown"):

@@ -40,9 +40,9 @@ def fmt(value: float, step: float) -> str:
 
 
 class BybitClient:
-    def __init__(self, cfg: Config, on_failure: Optional[Callable[[str], Awaitable[None]]] = None):
+    def __init__(self, cfg: Config, symbol: str, on_failure: Optional[Callable[[str], Awaitable[None]]] = None):
         self.cfg = cfg
-        self.symbol, self.category = cfg.symbol, cfg.category
+        self.symbol, self.category = symbol, cfg.category
         self.session = HTTP(testnet=False, demo=True, api_key=cfg.bybit_api_key,
                             api_secret=cfg.bybit_api_secret, recv_window=10000, timeout=15)
         endpoint = str(getattr(self.session, "endpoint", "") or "")

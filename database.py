@@ -139,15 +139,21 @@ class Database:
         async with self.pool.acquire() as c:
             await c.execute(f"UPDATE trades SET {sets} WHERE id=$1", trade_id, *[fields[k] for k in cols])
 
-    async def get_open_trade(self) -> Optional[dict]:
+    async def get_open_trade(self, symbol: str) -> Optional[dict]:
         async with self.pool.acquire() as c:
-            row = await c.fetchrow("SELECT * FROM trades WHERE status='open' ORDER BY id DESC LIMIT 1")
+            row = await c.fetchrow(
+                "SELECT * FROM trades WHERE status='open' AND symbol=$1 ORDER BY id DESC LIMIT 1", symbol)
         return dict(row) if row else None
 
-    async def closed_trades(self, limit: Optional[int] = None) -> list[dict]:
-        q = "SELECT * FROM trades WHERE status='closed' ORDER BY exit_time ASC"
+    async def closed_trades(self, limit: Optional[int] = None, symbol: Optional[str] = None) -> list[dict]:
+        q = "SELECT * FROM trades WHERE status='closed'"
+        args: tuple = ()
+        if symbol is not None:
+            q += " AND symbol=$1"
+            args = (symbol,)
+        q += " ORDER BY exit_time ASC"
         async with self.pool.acquire() as c:
-            rows = await c.fetch(q)
+            rows = await c.fetch(q, *args)
         out = [dict(r) for r in rows]
         return out[-limit:] if limit else out
 

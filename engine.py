@@ -28,9 +28,10 @@ def fmt_dur(sec: float) -> str:
 
 
 class TradingEngine:
-    def __init__(self, cfg: Config, db: Database, ex: BybitClient, risk: RiskManager,
+    def __init__(self, cfg: Config, symbol: str, db: Database, ex: BybitClient, risk: RiskManager,
                  calendar: CalendarService, notify: Callable[[str], Awaitable[None]]):
         self.cfg, self.db, self.ex, self.risk, self.calendar, self.notify = cfg, db, ex, risk, calendar, notify
+        self.symbol = symbol
         self.regime: Optional[Regime] = None
         self._regime_checked_at = 0.0
         self._last_eval_ts = 0
@@ -44,8 +45,8 @@ class TradingEngine:
         await self.ex.set_leverage(self.cfg.leverage)
         equity = await self.ex.get_equity()
         await self.risk.refresh(equity)
-        self._last_eval_ts = int(await self.db.get_state("last_eval_ts", 0) or 0)
-        log.info("Старт: equity=%.2f USDT, символ=%s", equity, self.cfg.symbol)
+        self._last_eval_ts = int(await self.db.get_state(f"last_eval_ts:{self.symbol}", 0) or 0)
+        log.info("Старт: equity=%.2f USDT, символ=%s", equity, self.symbol)
 
     async def run_loop(self, stop: asyncio.Event) -> None:
         while not stop.is_set():
@@ -75,13 +76,13 @@ class TradingEngine:
         now = datetime.now(timezone.utc)
         equity = await self.ex.get_equity()
         status = await self.risk.refresh(equity, now)
-        trade = await self.db.get_open_trade()
+        trade = await self.db.get_open_trade(self.symbol)
         pos = await self.ex.get_position()
 
         if trade:
             await self._manage(trade, pos, now)
         elif pos:
-            await self._alert("orphan", f"⚠️ На біржі є позиція {esc(pos['side'])} {pos['size']} {self.cfg.symbol} без запису в БД. "
+            await self._alert("orphan", f"⚠️ На біржі є позиція {esc(pos['side'])} {pos['size']} {self.symbol} без запису в БД. "
                                         "Бот нові угоди не відкриває — закрийте її вручну.", 3600)
         else:
             await self._look_for_entry(now, equity, status)
@@ -166,7 +167,7 @@ class TradingEngine:
 
     async def _mark_evaluated(self, ts: int) -> None:
         self._last_eval_ts = ts
-        await self.db.set_state("last_eval_ts", ts)
+        await self.db.set_state(f"last_eval_ts:{self.symbol}", ts)
 
     def _tp1_qty(self, total: float) -> float:
         return floor_to_step(total * self.cfg.tp1_fraction, self.ex.instr["qty_step"])
@@ -192,7 +193,7 @@ class TradingEngine:
         sizing = self.risk.calculate_position_size(sig.side, equity, last, sig.stop_price, ex.instr, status)
         if not sizing.ok:
             log.warning("Сигнал пропущено: %s", sizing.reason)
-            await self.notify(f"⛔ Сигнал {sig.side} {cfg.symbol} пропущено: {esc(sizing.reason)}")
+            await self.notify(f"⛔ Сигнал {sig.side} {self.symbol} пропущено: {esc(sizing.reason)}")
             return
         for w in sizing.warnings:
             await self.notify(esc(w))
@@ -213,7 +214,7 @@ class TradingEngine:
         tp1_price = round_price(entry + sgn * cfg.tp1_r * r, ex.instr["tick"])
         tp1_qty = 0.0 if sizing.single_stage else self._tp1_qty(size)
         trade_id = await self.db.insert_trade({
-            "symbol": cfg.symbol, "side": sig.side, "entry_time": now, "entry_price": entry, "initial_qty": size,
+            "symbol": self.symbol, "side": sig.side, "entry_time": now, "entry_price": entry, "initial_qty": size,
             "initial_stop": sig.stop_price, "r_value": r, "risk_amount": size * r, "tp1_price": tp1_price,
             "equity_before": equity, "single_stage": sizing.single_stage, "risk_pct": size * r / equity,
             "signal": {"trigger": sig.trigger, "atr_1h": sig.atr_1h, "depth": sig.pullback_depth,
@@ -234,7 +235,7 @@ class TradingEngine:
                 log.error("TP1 ордер не виставлено: %s", e)
 
         await self.notify(
-            f"{'🟢 LONG' if sig.side == 'Buy' else '🔴 SHORT'} <b>{cfg.symbol}</b> відкрито\n"
+            f"{'🟢 LONG' if sig.side == 'Buy' else '🔴 SHORT'} <b>{self.symbol}</b> відкрито\n"
             f"Вхід: <b>{entry:.2f}</b> | Розмір: <b>{size}</b> (≈{size * entry:.1f} USDT) | Баланс: {equity:.2f}\n"
             f"Стоп: <b>{sig.stop_price:.2f}</b> (R = {r:.2f}, ризик ≈ {size * r:.2f} USDT / {size * r / equity * 100:.2f}%)\n"
             f"{tp1_line}\n"
@@ -258,7 +259,7 @@ class TradingEngine:
             raise
         await self.db.update_trade(trade["id"], tp1_done=True, remaining_qty=pos["size"], stop_price=be)
         trade.update(tp1_done=True, remaining_qty=pos["size"], stop_price=be)
-        await self.notify(f"🎯 <b>{label}</b> {cfg.symbol}: стоп {pos['size']} → беззбиток <b>{be:.2f}</b>. Далі — Chandelier-трейлінг.")
+        await self.notify(f"🎯 <b>{label}</b> {self.symbol}: стоп {pos['size']} → беззбиток <b>{be:.2f}</b>. Далі — Chandelier-трейлінг.")
         return True
 
     async def _manage(self, trade: dict, pos: Optional[dict], now: datetime) -> None:
@@ -417,7 +418,7 @@ class TradingEngine:
 
         emoji = "✅" if pnl > 0 else "❌" if pnl < 0 else "➖"
         await self.notify(
-            f"{emoji} <b>{self.cfg.symbol}</b> {'LONG' if trade['side'] == 'Buy' else 'SHORT'} закрито — <b>{esc(reason)}</b>\n"
+            f"{emoji} <b>{self.symbol}</b> {'LONG' if trade['side'] == 'Buy' else 'SHORT'} закрито — <b>{esc(reason)}</b>\n"
             f"PnL: <b>{pnl:+.2f} USDT</b> ({pnl_r:+.2f}R){' (оцінка)' if estimated else ''}\n"
             f"Вхід {trade['entry_price']:.2f} → вихід {exit_price:.2f} | Тривалість: {fmt_dur(duration)}\n"
             f"MFE: {trade['max_favorable_r']:.2f}R | Серія збитків: {status.loss_streak}")
@@ -425,13 +426,13 @@ class TradingEngine:
 
     # ------------------------------------------------------------------ тексти для Telegram
     async def report_text(self, short: bool = False) -> str:
-        trades = await self.db.closed_trades()
+        trades = await self.db.closed_trades(symbol=self.symbol)
         s = compute_stats(trades)
         st = self.risk.last_status
         pf = "∞" if s["profit_factor"] == float("inf") else f"{s['profit_factor']:.2f}"
         active = "✅ активна" if (st and st.can_trade) else "⛔ зупинена: " + esc("; ".join(st.reasons) if st else "н/д")
         lines = [
-            "📊 <b>Звіт</b>" if short else "📊 <b>Повна статистика</b>",
+            f"📊 <b>Звіт {self.symbol}</b>" if short else f"📊 <b>Повна статистика {self.symbol}</b>",
             f"Загальний PnL: <b>{s['total_pnl']:+.2f} USDT</b> | Угод: {s['n']} (W{s['wins']}/L{s['losses']})",
             f"Win Rate: {s['win_rate']:.1f}% | Profit Factor: {pf}",
         ]
@@ -453,14 +454,14 @@ class TradingEngine:
         now = datetime.now(timezone.utc)
         st = self.risk.last_status
         reg = self.regime
-        trade, pos = await self.db.get_open_trade(), None
+        trade, pos = await self.db.get_open_trade(self.symbol), None
         try:
             pos = await self.ex.get_position()
         except Exception:  # noqa: BLE001
             pass
         blocked, why = await self.calendar.is_trading_blocked(now)
         t_ok, t_why = self._entry_time_ok(now)
-        lines = ["🤖 <b>Статус</b>", f"Символ: {self.cfg.symbol} (Bybit DEMO) | {now:%Y-%m-%d %H:%M} UTC"]
+        lines = ["🤖 <b>Статус</b>", f"Символ: {self.symbol} (Bybit DEMO) | {now:%Y-%m-%d %H:%M} UTC"]
         if reg:
             d = reg.details
             lines.append(f"Режим 1D: <b>{reg.label()}</b>" + (f" | ADX {d['adx']:.1f}, ATR-перцентиль {d['atr_pctile']:.0f}" if "adx" in d else ""))
