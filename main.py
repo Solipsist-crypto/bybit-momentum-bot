@@ -13,7 +13,7 @@ from database import Database
 from engine import TradingEngine
 from exchange import BybitClient
 from risk_manager import RiskManager
-from telegram_bot import Notifier
+from telegram_bot import Notifier, get_main_keyboard
 
 log = logging.getLogger("main")
 
@@ -88,7 +88,8 @@ async def main() -> None:
         raise
 
     await notifier.send(f"🚀 Бот запущено для <b>{', '.join(cfg.symbols)}</b> (Bybit DEMO). Ризик: {risk.last_status.current_risk * 100:.1f}% на угоду.\n"
-                        "Команди: /status /stats /pause /resume")
+                        "Команди: /status /stats /pause /resume",
+                        reply_markup=get_main_keyboard())
 
     tasks = [
         asyncio.create_task(calendar.run_loop(stop), name="calendar"),
